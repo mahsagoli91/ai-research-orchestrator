@@ -1,0 +1,22 @@
+{
+  "repository": "example/synthetic",
+  "allowed_repositories": [
+    "example/synthetic"
+  ],
+  "allow_public": false,
+  "tasks": {
+    "SUM-1": "0123456789abcdef0123456789abcdef"
+  },
+  "project": {
+    "id": "PVT_EXAMPLE",
+    "field": "Research status",
+    "options": {
+      "draft": "draft",
+      "ready": "ready",
+      "running": "running",
+      "waiting": "waiting",
+      "review": "review",
+      "approved": "approved"
+    }
+  }
+}

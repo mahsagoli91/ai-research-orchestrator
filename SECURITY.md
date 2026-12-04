@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The 0.1.x series is an alpha release for evaluation, not a security-certified product. No long-term support commitment has been made.
+The 0.1.x series and v0.2 development builds are alpha software for evaluation, not a security-certified product. No long-term support commitment has been made.
 
 ## Reporting a vulnerability
 
@@ -10,4 +10,4 @@ If GitHub private vulnerability reporting is available, use the repository Secur
 
 ## Threat model and limits
 
-The software stores prompts, reviews and handoffs locally in SQLite; it does not encrypt them or authenticate reviewer identities. Anyone with filesystem access may read or modify the state. A recorded command or prompt is untrusted input and is not executed automatically. The privacy scanner is heuristic and does not inspect Git history or guarantee that data is safe to publish. Use approved institutional storage, access controls, backups and independent review where appropriate. See [privacy guidance](docs/privacy.md).
+The software stores prompts, reviews and handoffs locally in SQLite; it does not encrypt them or authenticate reviewer identities. Anyone with filesystem access may read or modify the state. A recorded command or prompt is untrusted input and is not executed automatically. The opt-in GitHub adapter exports task aliases and status, which can still reveal activity. Use a dedicated least-privilege token and test destination. Writes across GitHub APIs are not atomic; concurrent writers are unsupported. The privacy scanner is heuristic and does not inspect Git history or guarantee that data is safe to publish. Use approved institutional storage, access controls, backups and independent review where appropriate. See [privacy guidance](docs/privacy.md).

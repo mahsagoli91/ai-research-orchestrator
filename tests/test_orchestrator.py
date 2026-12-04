@@ -125,6 +125,14 @@ class PrivacyTests(unittest.TestCase):
     def test_private_state_and_files(self):
         (self.root/'.research').mkdir(); (self.root/'.env').write_text('ignored contents')
         self.assertEqual({f['rule'] for f in scan(self.root)['findings']},{'private-state','potential-private-file'})
+    def test_pypi_token_and_config(self):
+        fake='pypi-'+'x'*40
+        (self.root/'sample.txt').write_text(fake)
+        (self.root/'.pypirc').write_text('config')
+        (self.root/'.env.local').mkdir()
+        r=scan(self.root)
+        self.assertEqual({f['rule'] for f in r['findings']},{'token-shape','potential-private-file','private-state'})
+        self.assertNotIn(fake,json.dumps(r))
     def test_user_path(self):
         (self.root/'path.txt').write_text('/' + 'Users/' + 'example-person/notes.txt')
         self.assertEqual(scan(self.root)['findings'][0]['rule'],'local-user-path')

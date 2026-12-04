@@ -1,6 +1,7 @@
 .research/
 .env
 .env.*
+.pypirc
 *.sqlite3
 *.sqlite3-*
 *.db

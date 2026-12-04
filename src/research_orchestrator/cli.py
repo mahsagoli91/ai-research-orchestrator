@@ -8,6 +8,7 @@ from pathlib import Path
 from . import __version__
 from .store import Store, ResearchError, read_json
 from .privacy import scan
+from .github_sync import run as github_run
 from researchproof.cli import main as proof_main
 
 
@@ -37,6 +38,12 @@ def parser():
     c = sub.add_parser("status"); c.add_argument("--format",choices=("text","json"),default="text")
     c = sub.add_parser("weekly-report"); c.add_argument("--days",type=int,default=14); c.add_argument("--stale-days",type=int,default=7); c.add_argument("--format",choices=("text","json"),default="text")
     c = sub.add_parser("privacy-scan"); c.add_argument("directory",type=Path); c.add_argument("--terms-file",type=Path,help="Private list of forbidden terms, one per line; keep outside scan root"); c.add_argument("--format",choices=("text","json"),default="text")
+    g = sub.add_parser("github", help="Opt-in GitHub status synchronization")
+    gs = g.add_subparsers(dest="action", required=True)
+    for action in ("plan", "apply"):
+        g = gs.add_parser(action)
+        g.add_argument("--config", type=Path, required=True)
+        if action == "apply": g.add_argument("--approve", required=True)
     sub.add_parser("proof",help="Run bundled ResearchProof (see research proof --help)",add_help=False)
     return p
 
@@ -95,6 +102,7 @@ def main(argv=None):
                 if result['skipped_directories']: print("Excluded directories: " + ', '.join(result['skipped_directories']))
                 print(result['notice'])
             return int(bool(result["findings"]))
+        elif args.command == "github": output(github_run(s, args))
         elif args.command == "proof": raise ResearchError("Use research proof as the first subcommand; provide explicit ledger paths")
         return 0
     except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:

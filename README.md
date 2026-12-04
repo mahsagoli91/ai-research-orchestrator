@@ -1,23 +1,23 @@
 # AI Research Orchestrator
 
-[![Tests](https://github.com/mahsagoli91/ai-research-orchestrator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mahsagoli91/ai-research-orchestrator/actions/workflows/tests.yml)
+[![Tests](https://github.com/mahsagoli91/ai-research-orchestrator/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mahsagoli91/ai-research-orchestrator/actions/workflows/tests.yml) [![PyPI](https://img.shields.io/pypi/v/ai-research-orchestrator)](https://pypi.org/project/ai-research-orchestrator/) [![Python](https://img.shields.io/pypi/pyversions/ai-research-orchestrator)](https://pypi.org/project/ai-research-orchestrator/)
 
 **Local-first coordination for research across humans and AI coding agents.**
 
 Research projects span many sessions, tools and reviewers. When a session ends or reaches a usage limit, the next agent needs the exact task specification, current state and remaining work—not a vague chat summary. This toolkit provides a durable, versioned record of that workflow, independent of any model provider.
 
-Version 0.1.0 is an alpha release. It includes a Python CLI, a transactional SQLite workspace, reusable agent instructions, an evidence review ledger (ResearchProof), and a heuristic publication privacy scanner. It does not autonomously invoke models, execute prompts, synchronize GitHub Projects, or prove mathematical claims.
+Version 0.2.0a1 is a development alpha. It includes a Python CLI, a transactional SQLite workspace, reusable agent instructions, an evidence review ledger (ResearchProof), and a heuristic publication privacy scanner. It does not autonomously invoke models, execute prompts, or prove mathematical claims. Optional GitHub Issues and Projects status export is available with explicit dry-run approval; see [GitHub synchronization](docs/github-sync.md).
 
 ## Install
 
-Python 3.10+; no third-party runtime dependencies. Clone the public repository (requires Git):
+Python 3.10+; no third-party runtime dependencies. The published v0.1.0 release was installed successfully in a fresh Mac virtual environment on December 4, 2026. For the released version, create and activate a virtual environment, then run:
 
 ```sh
-git clone https://github.com/mahsagoli91/ai-research-orchestrator.git
-cd ai-research-orchestrator
+python -m pip install ai-research-orchestrator==0.1.0
+research --version
 ```
 
-From this directory, or a downloaded copy of the source:
+The GitHub integration described below belongs to the development version and is not in v0.1.0. To try the development code, clone the repository, select the reviewed development branch (or download its source), and run the following in that directory. The synthetic examples require a source checkout.
 
 ```sh
 python -m venv .venv
@@ -28,7 +28,7 @@ research --version
 research --help
 ```
 
-The package is not yet published to a package index. Building locally may require setuptools/wheel or access to obtain build dependencies. For development without installing, run `PYTHONPATH=src python -m research_orchestrator --help` on Unix/macOS (set `PYTHONPATH` appropriately on Windows).
+[PyPI release 0.1.0](https://pypi.org/project/ai-research-orchestrator/0.1.0/) is available; this development revision is not yet published. Building locally may require setuptools/wheel or access to obtain build dependencies. For development without installing, run `PYTHONPATH=src python -m research_orchestrator --help` on Unix/macOS (set `PYTHONPATH` appropriately on Windows).
 
 ## Five-minute example
 
@@ -71,6 +71,7 @@ The task is now `approved`. This is a record of the supplied decisions, not auto
 | `approve` | Record researcher approval only after current passing reviews and no unresolved negative reviews |
 | `history` | Read prior prompts, handoffs, review decisions and state transitions |
 | `status`, `weekly-report` | Track active, waiting, overdue, review and stale tasks |
+| `github plan`, `github apply` | Preview and explicitly approve selected status export to GitHub Issues/Projects |
 | `proof` | Access bundled ResearchProof claim/evidence audit and review recording |
 | `privacy-scan` | Flag likely secrets, local account details, private files and custom terms |
 
@@ -110,11 +111,11 @@ research proof record examples/researchproof/claims.json C1 --reviewer demo-revi
 research proof audit examples/researchproof/claims.json --require-human
 ```
 
-Editing an evidence file invalidates matching review fingerprints. Evidence audits and task approvals are **separate gates** in v0.1; the task approval command does not automatically audit a claim ledger. Run both checks before accepting a research deliverable. See [ResearchProof documentation](docs/researchproof.md).
+Editing an evidence file invalidates matching review fingerprints. Evidence audits and task approvals are **separate gates**; the task approval command does not automatically audit a claim ledger. Run both checks before accepting a research deliverable. See [ResearchProof documentation](docs/researchproof.md).
 
 ## Privacy by default
 
-- Local storage only; no network requests, telemetry, AI API keys or automatic uploads.
+- Core workflows use local storage only; no telemetry or automatic uploads. The optional GitHub adapter makes authenticated requests only when explicitly invoked, and exports opaque aliases and statuses rather than private research text.
 - `.research/` stores sensitive prompts, handoffs and reviews. It is ignored by Git in the provided repository and by the nested ignore file created on initialization. Never force-add it.
 - Never publish your actual workspace, manuscripts, research data, issue history, collaborator details or private prompts. Store protected institutional data only in approved systems.
 - Scan a fresh public staging directory: `research privacy-scan ./staging`. Optionally provide a private denylist outside that directory using `--terms-file`.
@@ -125,12 +126,13 @@ Editing an evidence file invalidates matching review fingerprints. Evidence audi
 
 - [Workflow and handoff reference](docs/workflow.md)
 - [ResearchProof](docs/researchproof.md)
+- [Optional GitHub integration](docs/github-sync.md)
 - [Privacy and publication checklist](docs/privacy.md)
 - [Agent protocol](AGENTS.md) and [templates](templates/)
 - [Contribution guidelines](CONTRIBUTING.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
-- [Security reporting](SECURITY.md) and [pilot feedback guide](docs/pilot-feedback.md)
+- [Security reporting](SECURITY.md), [pilot feedback](docs/pilot-feedback.md), [release procedure](docs/publishing.md), [audit findings](docs/audit-v0.2.md)
 
-Trying the tool on a real workflow? Share reproducible, sanitized feedback through the [issue tracker](https://github.com/mahsagoli91/ai-research-orchestrator/issues). Do not post your actual research prompts, evidence or private repository information.
+Share reproducible, sanitized feedback through the [issue tracker](https://github.com/mahsagoli91/ai-research-orchestrator/issues). Do not post actual research prompts, evidence or private repository information.
 
 ```sh
 python -m pip install -e .

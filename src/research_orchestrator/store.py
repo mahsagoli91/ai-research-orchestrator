@@ -276,6 +276,11 @@ class Store:
             for r in result["events"]: r["detail"] = json.loads(r["detail"])
             return result
 
+    def sync_states(self):
+        """Return only the identifiers and workflow states needed by the exporter."""
+        with self.transaction() as db:
+            return {r[0]: r[1] for r in db.execute("SELECT id,status FROM tasks")}
+
     def status(self):
         with self.transaction() as db:
             rows = [dict(r) for r in db.execute("SELECT * FROM tasks ORDER BY id")]

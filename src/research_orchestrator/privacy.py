@@ -7,13 +7,13 @@ from .store import ResearchError
 
 RULES = {
     "private-key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    "token-shape": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b"),
+    "token-shape": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|pypi-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b"),
     "credential-assignment": re.compile(r'''(?i)\b(?:api[_-]?key|password|access[_-]?token|secret[_-]?key)\s*[:=]\s*["']?[^\s"'<>]{8,}'''),
     "local-user-path": re.compile(r"(?:/Users/[A-Za-z0-9_.-]+/|/home/[A-Za-z0-9_.-]+/|[A-Za-z]:\\Users\\[A-Za-z0-9_. -]+\\)"),
     "account-email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 }
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "build", "dist", ".pytest_cache"}
-PRIVATE_NAMES = {".research", ".env", "state.sqlite3", "credentials.json", "secrets.json"}
+PRIVATE_NAMES = {".research", ".env", ".pypirc", "state.sqlite3", "credentials.json", "secrets.json"}
 
 
 def scan(root, terms=(), max_bytes=1_000_000):
@@ -34,7 +34,7 @@ def scan(root, terms=(), max_bytes=1_000_000):
             p = folder / name
             if p.is_symlink():
                 flag(p,"symlink"); dirs.remove(name)
-            elif name in PRIVATE_NAMES:
+            elif name in PRIVATE_NAMES or name.startswith(".env."):
                 flag(p,"private-state"); dirs.remove(name)
             elif name in SKIP_DIRS or name.endswith(".egg-info"):
                 skipped.append(p.relative_to(root).as_posix()); dirs.remove(name)
