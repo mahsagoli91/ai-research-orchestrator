@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -26,6 +27,13 @@ def digest(path: Path) -> str:
 
 def evidence_path(root: Path, name: str) -> Path:
     p = PurePosixPath(name)
+    # Device names, alternate streams and trailing dots/spaces have special
+    # semantics on Windows even when the path looks relative on POSIX.
+    for part in p.parts:
+        if (re.search(r'[<>:"|?*\x00-\x1f]', part) or part.endswith((" ", "."))
+                or re.fullmatch(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])(?:\..*)?",
+                                part, flags=re.IGNORECASE)):
+            raise LedgerError("Evidence path contains a nonportable filename")
     if (not name or p.is_absolute() or PureWindowsPath(name).drive
             or ".." in p.parts or "\\" in name or name != p.as_posix() or name == "."):
         raise LedgerError(f"Unsafe or noncanonical evidence path: {name!r}")
@@ -52,6 +60,8 @@ def require_hash(value):
 
 
 def load(path: Path) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise LedgerError("Expected a regular ledger file")
     def unique(pairs):
         result = {}
         for k, v in pairs:
@@ -74,11 +84,18 @@ def load(path: Path) -> dict:
         files = c.get("evidence")
         if not isinstance(files, list) or not files:
             raise LedgerError(f"Claim {c['id']} needs evidence paths")
+        evidence_files = set()
         for f in files:
             require_text(f, "evidence path")
-            evidence_path(path.parent.resolve(), f)
-            if evidence_path(path.parent.resolve(), f).resolve() == path.resolve():
-                raise LedgerError("The ledger cannot be its own evidence")
+            target = evidence_path(path.parent.resolve(), f)
+            if target.is_file():
+                if target.samefile(path):
+                    raise LedgerError("The ledger cannot be its own evidence")
+                stat = target.stat()
+                key = (stat.st_dev, stat.st_ino)
+                if key in evidence_files:
+                    raise LedgerError("Duplicate evidence file in claim")
+                evidence_files.add(key)
         if len(files) != len(set(files)):
             raise LedgerError(f"Duplicate evidence in {c['id']}")
         reviews = c.get("reviews", [])
@@ -148,6 +165,23 @@ def audit(path: Path, ledger: dict, require_human: bool = False) -> dict:
 
 
 def record(path: Path, ledger: dict, claim_id: str, reviewer: str, kind: str, decision: str, note: str):
+    lock = path.with_name("." + path.name + ".researchproof-lock")
+    try:
+        guard = lock.open("x")
+    except FileExistsError:
+        raise LedgerError("Another review writer holds the ledger lock; inspect before retrying") from None
+    try:
+        with guard:
+            if ledger != load(path):
+                raise LedgerError("Ledger changed since inspection; reload before recording")
+            updated = copy.deepcopy(ledger)
+            _record(path, updated, claim_id, reviewer, kind, decision, note)
+            ledger.update(updated)
+    finally:
+        lock.unlink()
+
+
+def _record(path, ledger, claim_id, reviewer, kind, decision, note):
     require_text(reviewer, "reviewer")
     require_text(note, "note")
     if kind not in ("human", "ai") or decision not in ("pass", "fail", "inconclusive"):
@@ -161,7 +195,7 @@ def record(path: Path, ledger: dict, claim_id: str, reviewer: str, kind: str, de
     c.setdefault("reviews", []).append({"reviewer": reviewer, "kind": kind, "decision": decision,
         "note": note, "recorded_at": datetime.now(timezone.utc).isoformat(),
         "claim_hash": claim_hash(c), "evidence_hashes": hashes})
-    # Replace atomically. Concurrent writers are not supported.
+    # The caller holds the per-ledger writer lock until replacement finishes.
     fd, name = tempfile.mkstemp(prefix=".researchproof-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -189,7 +223,7 @@ def main(argv=None) -> int:
     p.add_argument("--note", required=True)
     args = parser.parse_args(argv)
     try:
-        path = args.ledger.resolve(strict=True)
+        path = args.ledger.absolute()
         ledger = load(path)
         if args.command == "record":
             record(path, ledger, args.claim_id, args.reviewer, args.kind, args.decision, args.note)

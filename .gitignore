@@ -5,6 +5,10 @@
 *.sqlite3
 *.sqlite3-*
 *.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.p12
 *.pem
 *.key
 __pycache__/

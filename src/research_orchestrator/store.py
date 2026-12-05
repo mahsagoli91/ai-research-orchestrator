@@ -1,9 +1,12 @@
 """Transactional task store. Never executes or transmits recorded prompts."""
 from __future__ import annotations
 import json
+import logging
 import os
 import re
 import sqlite3
+import stat
+import subprocess
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -107,6 +110,68 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
 
 
+def protect_workspace_files(directory):
+    """Preserve the existing rules, giving private workspace contents final precedence."""
+    ignore = directory / ".gitignore"
+    # Git counts a synthetic trailing LF towards its 100 MiB pattern buffer limit.
+    max_size = 100 * 1024 * 1024 - 1
+    try:
+        info = ignore.lstat()
+    except FileNotFoundError:
+        info = None
+    covered = False
+    separator = b""
+    newline = b"\n"
+    if info is not None:
+        if not stat.S_ISREG(info.st_mode):
+            raise ResearchError("Unsafe workspace ignore file")
+        if info.st_size > max_size:
+            raise ResearchError("Workspace ignore file exceeds Git's size limit")
+        with ignore.open("rb") as existing:
+            for line in existing:
+                rule = line.removesuffix(b"\n").removesuffix(b"\r")
+                if rule in (b"*", b"/*"):
+                    covered = True
+                elif rule.startswith(b"!") and rule not in (b"!.gitignore", b"!/.gitignore"):
+                    covered = False
+                if line.endswith(b"\r\n"):
+                    newline = b"\r\n"
+                separator = b"" if line.endswith(b"\n") else newline
+        if covered:
+            return
+        if info.st_nlink > 1:
+            raise ResearchError("Refusing to edit a hard-linked workspace ignore file")
+    addition = separator + b"*" + newline
+    if info is not None and info.st_size + len(addition) > max_size:
+        raise ResearchError("Workspace ignore file would exceed Git's size limit")
+    with ignore.open("ab") as f:
+        f.write(addition)
+
+
+def warn_if_workspace_tracked(root):
+    """Inspect only the containing worktree's index. Never print its filenames."""
+    if not any((parent / ".git").exists() for parent in (root, *root.parents)):
+        return
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_ALLOW_PROTOCOL"] = ""  # This index check is local, including in partial clones.
+    try:
+        result = subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "--cached", "-z",
+             "--", ".research/", ":(exclude).research/.gitignore"],
+            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+        )
+    except OSError:
+        result = None
+    if result is None or result.returncode:
+        logging.getLogger(__name__).warning("Could not check the local Git index for tracked workspace files.")
+    elif result.stdout:
+        logging.getLogger(__name__).warning(
+            "Warning: Git already tracks files under .research/. Ignore rules do not protect tracked files. "
+            "Review the index before committing or pushing."
+        )
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -118,28 +183,34 @@ class Store:
             raise ResearchError("Refusing symlinked state path")
         if self.path.exists() and not self.path.is_file():
             raise ResearchError("State path is not a regular file")
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+                raise ResearchError("Refusing unsafe SQLite sidecar")
 
     def init(self):
         self._safe()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self.path.exists():
-            with self.transaction():
-                pass
-            return False
-        # Exclusive creation; only one initializer may create a new database.
-        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.close(fd)
+        warn_if_workspace_tracked(self.root)
+        protect_workspace_files(self.directory)
+        # Reserve the filename privately. SQLite serializes competing initializers.
         try:
-            with closing(sqlite3.connect(self.path)) as db:
-                db.executescript(SCHEMA)
-        except Exception:
-            self.path.unlink(missing_ok=True)
-            raise
-        # A local ignore file protects state in ordinary Git usage; not an access control.
-        ignore = self.directory / ".gitignore"
-        if not ignore.exists() and not ignore.is_symlink():
-            with ignore.open("x", encoding="utf-8") as f:
-                f.write("*\n")
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            self._safe()
+        else:
+            os.close(fd)
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 1:
+                return False
+            if version or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                raise ResearchError("Unsupported or incomplete state database")
+            # executescript would commit the transaction before executing the DDL.
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
         return True
 
     @contextmanager
@@ -298,11 +369,16 @@ class Store:
         if days < 0 or stale_days < 0:
             raise ResearchError("Report day counts must be nonnegative")
         at = datetime.now(timezone.utc)
+        try:
+            deadline = at + timedelta(days=days)
+            stale_before = at - timedelta(days=stale_days)
+        except OverflowError:
+            raise ResearchError("Report day counts exceed the supported date range") from None
         rows = [t for t in self.status() if t["status"] != "approved"]
         def due(v, limit): return v is not None and datetime.fromisoformat(v) <= limit
         return {"as_of":at.isoformat(),"open":len(rows),
-                "deadlines": [t for t in rows if due(t["due"],at+timedelta(days=days))],
+                "deadlines": [t for t in rows if due(t["due"],deadline)],
                 "waiting": [t for t in rows if t["status"] == "waiting"],
                 "followups_due": [t for t in rows if t["status"] == "waiting" and due(t["resume_at"],at)],
                 "awaiting_review": [t for t in rows if t["status"] == "review"],
-                "stale": [t for t in rows if due(t["updated"],at-timedelta(days=stale_days))]}
+                "stale": [t for t in rows if due(t["updated"],stale_before)]}

@@ -44,6 +44,15 @@ def parser():
         g = gs.add_parser(action)
         g.add_argument("--config", type=Path, required=True)
         if action == "apply": g.add_argument("--approve", required=True)
+    rec = gs.add_parser("reconcile", help="Record a local issue identity or confirm an inspected absence")
+    rec.add_argument("--config", type=Path, required=True)
+    rec.add_argument("--repository-id", type=int, required=True)
+    rec.add_argument("--alias", required=True)
+    choice = rec.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--confirm-absent", action="store_true")
+    choice.add_argument("--issue-number", type=int)
+    rec.add_argument("--node-id", help="Inspected issue node ID for an explicit association")
+    rec.add_argument("--attempt", help="Pending creation attempt shown in the current plan")
     sub.add_parser("proof",help="Run bundled ResearchProof (see research proof --help)",add_help=False)
     return p
 

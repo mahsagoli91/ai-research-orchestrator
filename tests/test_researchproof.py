@@ -1,4 +1,6 @@
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -34,6 +36,52 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.status(), 'current-pass')
         self.evidence.write_text('different')
         self.assertEqual(self.status(), 'stale')
+
+    def test_stale_writer_preserves_first_review(self):
+        old = load(self.path)
+        self.review("fail", reviewer="first")
+        with self.assertRaisesRegex(LedgerError, "Ledger changed"):
+            record(self.path, old, "C1", "second", "ai", "pass", "sample")
+        self.assertEqual(self.status(), "failed")
+        self.review(reviewer="second")
+        self.assertEqual(len(load(self.path)["claims"][0]["reviews"]), 2)
+        self.assertEqual(self.status(), "failed")
+
+    def test_failed_replace_preserves_ledger_and_releases_lock(self):
+        before = self.path.read_bytes()
+        snapshot = load(self.path)
+        with patch("researchproof.cli.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                record(self.path, snapshot, "C1", "one", "ai", "pass", "sample")
+        self.assertEqual(snapshot, load(self.path))
+        self.assertEqual(before, self.path.read_bytes())
+        self.review()
+
+    def test_writer_contention_preserves_ledger(self):
+        lock = self.root / ".claims.json.researchproof-lock"
+        lock.touch()
+        with self.assertRaisesRegex(LedgerError, "writer"):
+            self.review()
+        self.assertTrue(lock.exists())
+        self.assertEqual(self.status(), "unreviewed")
+
+    def test_duplicate_evidence_file_identity(self):
+        alias = self.root / "alias.txt"
+        try:
+            os.link(self.evidence, alias)
+        except OSError:
+            self.skipTest("Hard links unavailable")
+        self.data["claims"][0]["evidence"].append(alias.name)
+        self.save()
+        with self.assertRaisesRegex(LedgerError, "Duplicate evidence"):
+            load(self.path)
+
+    def test_nonportable_evidence_names(self):
+        for name in ("AUX.txt", "sample:revision", "result.", "sample "):
+            with self.subTest(name=name), self.assertRaises(LedgerError):
+                self.data["claims"][0]["evidence"] = [name]
+                self.save()
+                load(self.path)
 
     def test_changed_claim(self):
         self.review()

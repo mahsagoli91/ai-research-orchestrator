@@ -74,8 +74,8 @@ If using GitHub Actions, install the toolkit from a trusted, pinned source befor
 
 - Reviewer identities and kinds are user-supplied labels, not authenticated signatures. Independent review is a human workflow, not enforced by this program.
 - The ledger and its history are mutable. Use Git history, protected branches and independent review to manage integrity; SHA-256 alone does not authenticate a review or prevent tampering.
-- Review inputs should be stable between inspection and recording. The tool does not run commands or reproduce experiments. It supports neither concurrent writers nor adversarial filesystems.
-- Only explicit local files are supported. Symlinks, absolute paths and path traversal are rejected. Keep ledgers, review notes and evidence private whenever required.
+- Review inputs should be stable between inspection and recording. The tool does not run commands or reproduce experiments. Cooperating record commands take an exclusive sibling lock and reject a stale ledger snapshot. If a writer is interrupted, first confirm it has exited and inspect the ledger before removing the leftover `.<ledger-name>.researchproof-lock` file. External editors and evidence writers do not take this lock. Use a trusted local filesystem.
+- Only explicit local files are supported. Use a regular ledger and portable evidence filenames. The reader rejects symlink evidence, Windows device or stream names, repeated references to the same evidence file and evidence referring to the ledger itself. Reviewer labels remain case-sensitive. Keep ledgers, review notes and evidence private whenever required.
 - A matching review does not guarantee correctness, novelty, reproducibility, or publication readiness.
 
 ## Development

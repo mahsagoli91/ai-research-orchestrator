@@ -17,7 +17,7 @@ python -m pip install ai-research-orchestrator==0.1.0
 research --version
 ```
 
-The GitHub integration described below belongs to the development version and is not in v0.1.0. To try the development code, clone the repository, select the reviewed development branch (or download its source), and run the following in that directory. The synthetic examples require a source checkout.
+The GitHub integration described below belongs to the development version and is not in v0.1.0. To try the development code, clone the repository, switch to `feature/github-sync-v0.2` (or download that branch), and run the following in the checkout. The source checkout and source distribution both include the synthetic examples.
 
 ```sh
 python -m venv .venv
@@ -71,7 +71,7 @@ The task is now `approved`. This is a record of the supplied decisions, not auto
 | `approve` | Record researcher approval only after current passing reviews and no unresolved negative reviews |
 | `history` | Read prior prompts, handoffs, review decisions and state transitions |
 | `status`, `weekly-report` | Track active, waiting, overdue, review and stale tasks |
-| `github plan`, `github apply` | Preview and explicitly approve selected status export to GitHub Issues/Projects |
+| `github plan`, `github reconcile`, `github apply` | Inspect issue identities, resolve uncertain associations locally and approve selected status export |
 | `proof` | Access bundled ResearchProof claim/evidence audit and review recording |
 | `privacy-scan` | Flag likely secrets, local account details, private files and custom terms |
 
@@ -116,7 +116,7 @@ Editing an evidence file invalidates matching review fingerprints. Evidence audi
 ## Privacy by default
 
 - Core workflows use local storage only; no telemetry or automatic uploads. The optional GitHub adapter makes authenticated requests only when explicitly invoked, and exports opaque aliases and statuses rather than private research text.
-- `.research/` stores sensitive prompts, handoffs and reviews. It is ignored by Git in the provided repository and by the nested ignore file created on initialization. Never force-add it.
+- `.research/` stores sensitive prompts, handoffs and reviews. Initialization repairs missing or incomplete workspace ignore rules and warns if the local Git index already contains workspace payloads. Review that warning before committing.
 - Never publish your actual workspace, manuscripts, research data, issue history, collaborator details or private prompts. Store protected institutional data only in approved systems.
 - Scan a fresh public staging directory: `research privacy-scan ./staging`. Optionally provide a private denylist outside that directory using `--terms-file`.
 - Findings give file locations and rule names, not matching text. Paths themselves may be sensitive. Binary files, symlinks and oversized files are flagged for manual review. Git history and listed skipped directories are outside the scanner's scope.
