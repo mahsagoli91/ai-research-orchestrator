@@ -103,3 +103,5 @@ Key enforcement rules:
 | `research run-status` | Show active run, active task leases, control state, and quota cooldowns |
 | `research pause` / `resume-run` / `stop` | Pause, resume, or trigger emergency stop of a running scheduler |
 | `research overnight-report` | Print concise human or `--format json` report of progress, switches, files, and spending uncertainty |
+
+See also the [Practical Operating Guide](operating-guide.md) and [Live Validation Report](validation-v0.3-live.md).

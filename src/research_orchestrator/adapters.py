@@ -369,6 +369,21 @@ def _extract_reset_at_from_events(events: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def _usage_input_tokens(usage: dict[str, Any]) -> int | None:
+    """Return total input tokens across uncached and Anthropic cache fields."""
+    base = usage.get("input_tokens")
+    cache_create = usage.get("cache_creation_input_tokens")
+    cache_read = usage.get("cache_read_input_tokens")
+    has_any = any(isinstance(v, (int, float)) for v in (base, cache_create, cache_read))
+    if not has_any:
+        return None
+    total = 0
+    for val in (base, cache_create, cache_read):
+        if isinstance(val, (int, float)):
+            total += int(val)
+    return total
+
+
 def _extract_usage_from_events(events: list[dict[str, Any]]) -> tuple[int | None, int | None]:
     """Extract provider-reported token counts from structured JSON events; return (None, None) when absent."""
     total_in = 0
@@ -387,15 +402,15 @@ def _extract_usage_from_events(events: list[dict[str, Any]]) -> tuple[int | None
             continue
         ev_type = str(ev.get("type", "")).casefold()
         # Prefer terminal result/turn.completed totals when present rather than double counting.
-        in_val = usage.get("input_tokens")
+        in_val = _usage_input_tokens(usage)
         out_val = usage.get("output_tokens")
         if ev_type in ("result", "turn.completed"):
-            in_t = int(in_val) if isinstance(in_val, (int, float)) else None
+            in_t = in_val
             out_t = int(out_val) if isinstance(out_val, (int, float)) else None
             if in_t is not None or out_t is not None:
                 return in_t, out_t
-        if isinstance(in_val, (int, float)):
-            total_in += int(in_val)
+        if in_val is not None:
+            total_in += in_val
             saw_in = True
         if isinstance(out_val, (int, float)):
             total_out += int(out_val)

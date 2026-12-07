@@ -553,11 +553,28 @@ class AutonomousScheduler:
 
         return wake_times
 
+    def _capacity_wake_snapshot(
+        self, at_dt: datetime
+    ) -> tuple[tuple[str, ...], tuple[tuple[str, str, str | None], ...]]:
+        """Capture sorted active reservation IDs and provider capacity states for wake detection."""
+        res_ids = tuple(
+            sorted(str(r["id"]) for r in list_active_reservations(self.store, now_dt=at_dt))
+        )
+        cap_rows = tuple(
+            sorted(
+                (str(c["quota_group"]), str(c["status"]), c.get("unavailable_until"))
+                for c in get_provider_capacity(self.store, now_dt=at_dt).values()
+            )
+        )
+        return res_ids, cap_rows
+
     def _wait_for_capacity(
         self,
         next_wake: datetime,
         cur_dt: datetime,
         deadline_dt: datetime | None,
+        *,
+        expected_snap: tuple[tuple[str, ...], tuple[tuple[str, str, str | None], ...]] | None = None,
     ) -> tuple[bool, str | None, str | None]:
         """Wait boundedly until capacity resets; return (continue_loop, exit_status, stop_reason)."""
         if deadline_dt is not None and next_wake >= deadline_dt:
@@ -573,6 +590,7 @@ class AutonomousScheduler:
             wait_seconds = min(wait_seconds, remaining)
 
         if self.sleep_fn is time.sleep:
+            initial_snap = expected_snap if expected_snap is not None else self._capacity_wake_snapshot(cur_dt)
             slept = 0.0
             while slept < wait_seconds:
                 if self.cancel_event.is_set():
@@ -583,6 +601,8 @@ class AutonomousScheduler:
                 now_real = self.clock()
                 if deadline_dt is not None and now_real >= deadline_dt:
                     return False, "window_expired", "execution_window_elapsed"
+                if self._capacity_wake_snapshot(now_real) != initial_snap:
+                    return True, None, None
                 step = min(1.0, wait_seconds - slept)
                 self.sleep_fn(step)
                 slept += step
@@ -1654,6 +1674,7 @@ class AutonomousScheduler:
                         self.sleep_fn(1.0)
                         continue
 
+                    pool_wake_snap = self._capacity_wake_snapshot(cur_dt)
                     eligible, blocked_agents = self._refresh_agent_pool(now_dt=cur_dt)
                     queue = self._collect_work_queue(cur_dt)
 
@@ -1708,7 +1729,7 @@ class AutonomousScheduler:
                         if cooldown_times and wait_cycles < self.policy.max_wait_cycles:
                             wait_cycles += 1
                             cont_loop, wait_exit, wait_reason = self._wait_for_capacity(
-                                min(cooldown_times), cur_dt, deadline_dt
+                                min(cooldown_times), cur_dt, deadline_dt, expected_snap=pool_wake_snap
                             )
                             if cont_loop:
                                 continue

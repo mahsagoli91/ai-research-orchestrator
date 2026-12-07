@@ -42,3 +42,5 @@ The autonomous capacity-aware multi-agent scheduler, strict capability enforceme
 | Privacy Screening (`research privacy-scan .`) | **PASSED** (`0` findings on `87` files) | Verified clean across source, tests, examples, and documentation after redaction hardening |
 | Clean-Room Packaging (`python -m build`, `twine check --strict`, isolated wheel test) | **PASSED** (`172/172` tests in `python -I`) | Verified `ai_research_orchestrator-0.3.0.dev0-py3-none-any.whl` & sdist contents; `research --version == 0.3.0.dev0` |
 | Hosted CI (Ubuntu / Windows / macOS × Python 3.10 / 3.12 + package) | Executing on PR branch -> `main` | 7/7 checks required before PR merge |
+
+For full end-to-end live provider validation (`claude`, `codex` `gpt-6.2-astra` math qualification, `v0.2.0` -> `v0.3.0.dev0` upgrade, `session_reused=1`, manual reservations, AI supervisor triage, and token telemetry) and day-to-day commands, see [validation-v0.3-live.md](validation-v0.3-live.md) and [operating-guide.md](operating-guide.md).

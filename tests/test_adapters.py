@@ -318,10 +318,25 @@ class CheckpointAndReviewParsingTests(unittest.TestCase):
             {"type": "result", "usage": {"input_tokens": 450, "output_tokens": 85}},
         ])
         self.assertEqual((in_c, out_c), (450, 85))
-        in_x, out_x = _extract_usage_from_events([
-            {"type": "turn.completed", "usage": {"input_tokens": 310, "output_tokens": 42}},
+        in_cached_c, out_cached_c = _extract_usage_from_events([
+            {
+                "type": "result",
+                "usage": {
+                    "input_tokens": 8,
+                    "cache_creation_input_tokens": 18136,
+                    "cache_read_input_tokens": 88085,
+                    "output_tokens": 1200,
+                },
+            },
         ])
-        self.assertEqual((in_x, out_x), (310, 42))
+        self.assertEqual((in_cached_c, out_cached_c), (106229, 1200))
+        in_x, out_x = _extract_usage_from_events([
+            {
+                "type": "turn.completed",
+                "usage": {"input_tokens": 19519, "cached_input_tokens": 8448, "output_tokens": 506},
+            },
+        ])
+        self.assertEqual((in_x, out_x), (19519, 506))
 
         long_txt = ("HEADER " * 50) + ("MIDDLE " * 500) + ("FOOTER " * 50)
         compacted = compact_text(long_txt, 1000)

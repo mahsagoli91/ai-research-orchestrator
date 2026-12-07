@@ -25,6 +25,11 @@
 - [x] Token-efficient orchestration (compact session resume delta prompts, O(1) rework history stripping, bounded `machine_evidence`, `--conserve-math-capacity`, deterministic zero-token ResearchProof failure precheck, reported token telemetry).
 - [x] Optional `--proof-ledger` / `--require-human-proof` gate on `research approve` (Issue #8).
 
+## Completed (`v0.3.0.dev0` Live Validation & Operating Docs)
+- [x] Live provider/billing preflight, Codex `gpt-6.2-astra` (`xhigh`) math/verification evaluation, isolated `v0.2.0` migration validation, and live multi-agent scenarios (`4A`–`4D`, `$0.00` extra spend).
+- [x] Fixed live defects: Anthropic `cache_creation_input_tokens` + `cache_read_input_tokens` accounting in `adapters.py`, and TOCTOU-safe early wake on reservation release / quota reset in `scheduler.py`.
+- [x] Published [docs/operating-guide.md](../operating-guide.md) and [docs/validation-v0.3-live.md](../validation-v0.3-live.md).
+
 ## Left to Contributors / External PRs
 - [ ] Issue #7 (`research doctor`) and Issue #9 / PR #15 (reproducible computational experiment example): intentionally left to external contributors per maintainer instruction.
 

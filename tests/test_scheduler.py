@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 from research_orchestrator.adapters import AgentRunRequest, AgentRunResult, ExecutionOutcome, SimulatedAdapter
@@ -1168,6 +1169,76 @@ class SchedulerScenarioTests(unittest.TestCase):
         self.assertGreaterEqual(rep["token_efficiency"]["deterministic_precheck_short_circuits"], 1)
         self.assertEqual(rep["token_efficiency"]["reported_input_tokens"], 900)
         self.assertEqual(rep["token_efficiency"]["reported_output_tokens"], 180)
+
+    def test_32_early_wake_on_reservation_release_and_capacity_reset(self):
+        root = Path(tempfile.mkdtemp(prefix="aro_t32_"))
+        _init_git_repo(root)
+        store = Store(root)
+        store.init()
+        configure_agent(store, "claude", enabled=True, quota_group="qg-claude")
+        _seed_task(store, "WAKE-1", "Wake on manual release")
+        configure_task(store, "WAKE-1", preferred_agents=["claude"], fallback_policy="preferred_only")
+
+        reserve_agent(store, "claude", reserved_by="pi", reason="Short interactive hold", duration_minutes=30)
+        seen: list[str] = []
+
+        def ok_claude(r: AgentRunRequest) -> AgentRunResult:
+            seen.append("claude")
+            (r.cwd / "w.txt").write_text("ok\n", encoding="utf-8")
+            return AgentRunResult(outcome=ExecutionOutcome.SUCCESS, exit_code=0, final_output="done")
+
+        sched = AutonomousScheduler(
+            store,
+            ExecutionPolicy(
+                allowed_agents=("claude",),
+                require_independent_review=False,
+                max_wait_cycles=3,
+                backoff_base_seconds=1,
+                backoff_max_seconds=15,
+            ),
+            adapter_overrides={"claude": SimulatedAdapter("claude", quota_group="qg-claude", handler=ok_claude)},
+            clock=lambda: datetime.now(timezone.utc),
+            sleep_fn=time.sleep,
+            install_signals=False,
+        )
+
+        def _release_soon():
+            time.sleep(0.15)
+            release_reservation(store, target_name="claude")
+
+        t0 = time.monotonic()
+        bg = threading.Thread(target=_release_soon, daemon=True)
+        bg.start()
+        rep = sched.run(max_cycles=10)
+        bg.join(timeout=5)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(seen, ["claude"])
+        self.assertLess(elapsed, 4.0)
+        self.assertEqual(rep["run_status"], "completed")
+
+        # Also verify _wait_for_capacity wakes immediately when quota_group capacity is manually reset.
+        cur = datetime.now(timezone.utc)
+        mark_quota_unavailable(
+            store,
+            "qg-claude",
+            "Paused quota",
+            unavailable_until=iso_utc(cur + timedelta(minutes=20)),
+            error_class="usage_limit",
+            now_dt=cur,
+        )
+
+        def _reset_soon():
+            time.sleep(0.15)
+            mark_quota_available(store, "qg-claude", now_dt=datetime.now(timezone.utc))
+
+        t1 = time.monotonic()
+        bg2 = threading.Thread(target=_reset_soon, daemon=True)
+        bg2.start()
+        cont, status, reason = sched._wait_for_capacity(cur + timedelta(minutes=20), cur, None)
+        bg2.join(timeout=5)
+        elapsed2 = time.monotonic() - t1
+        self.assertEqual((cont, status, reason), (True, None, None))
+        self.assertLess(elapsed2, 4.0)
 
 
 if __name__ == "__main__":

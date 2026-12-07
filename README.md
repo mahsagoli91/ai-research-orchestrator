@@ -133,8 +133,8 @@ Editing an evidence file invalidates matching review fingerprints. Evidence audi
 - [Agent protocol](AGENTS.md) and [templates](templates/)
 - [Contribution guidelines](CONTRIBUTING.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md)
 - [Security reporting](SECURITY.md), [pilot feedback](docs/pilot-feedback.md), [pilot outreach draft](docs/outreach-pilot.md), [release procedure](docs/publishing.md), [audit findings](docs/audit-v0.2.md)
-- [Autonomous execution guide](docs/autonomous-execution.md) and [Provider compatibility matrix](docs/provider-compatibility.md)
-- [Architecture overview](docs/architecture.md) and [Release readiness audit (0.3.0.dev0)](docs/audit-v0.3-readiness.md)
+- [Autonomous execution guide](docs/autonomous-execution.md), [Practical operating guide](docs/operating-guide.md), and [Provider compatibility matrix](docs/provider-compatibility.md)
+- [Architecture overview](docs/architecture.md), [Release readiness audit (0.3.0.dev0)](docs/audit-v0.3-readiness.md), and [Live validation report (0.3.0.dev0)](docs/validation-v0.3-live.md)
 - Reproducible multi-agent handoff demo: `python examples/multi_agent_research_demo.py`
 - Synthetic cross-border nursing workforce autonomous pilot: `python examples/nursing_pilot_demo.py`
 
