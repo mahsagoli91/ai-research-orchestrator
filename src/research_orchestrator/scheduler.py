@@ -43,6 +43,7 @@ from .isolation import (
 from .policy import (
     CAPABILITY_ADVANCED_MATH,
     CAPABILITY_SUPERVISION,
+    is_non_schedulable_task_type,
     ExecutionPolicy,
     redact_sensitive,
 )
@@ -405,12 +406,16 @@ class AutonomousScheduler:
         ready_supervise: list[tuple[int, str, dict[str, Any], dict[str, Any], str]] = []
         blocked_tasks: list[dict[str, Any]] = []
 
+        open_scientific = 0
         for t in tasks:
             tid = t["id"]
             st = t["status"]
             cfg = settings_map.get(tid, self._default_task_settings())
+            if is_non_schedulable_task_type(cfg.get("task_type")):
+                continue
             if st == "approved":
                 continue
+            open_scientific += 1
             if st == "draft" or t["revision"] < 1:
                 blocked_tasks.append({"task": tid, "status": st, "reason": "needs_initial_prompt"})
                 continue
@@ -482,7 +487,7 @@ class AutonomousScheduler:
             "ready_review": ready_review,
             "ready_supervise": ready_supervise,
             "blocked": blocked_tasks,
-            "total_open": len([t for t in tasks if t["status"] != "approved"]),
+            "total_open": open_scientific,
         }
 
     def _select_agent_for_implement(

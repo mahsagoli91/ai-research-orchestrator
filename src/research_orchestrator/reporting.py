@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from .isolation import inspect_workspace
-from .policy import redact_sensitive
+from .policy import is_non_schedulable_task_type, redact_sensitive
 from .runtime_state import (
     ensure_runtime_schema,
     get_provider_capacity,
@@ -140,22 +140,26 @@ def overnight_report(
         if isinstance(cc, dict) and cc.get("has_conflicts"):
             conflicts.append({"task": cp["task"], "conflicts": cc})
 
-    awaiting_review = [t["id"] for t in tasks if t["status"] == "review"]
+    scientific_tasks = [
+        t for t in tasks
+        if not is_non_schedulable_task_type(settings_map.get(t["id"], {}).get("task_type"))
+    ]
+    awaiting_review = [t["id"] for t in scientific_tasks if t["status"] == "review"]
     ai_reviewed = sorted(
         t["id"]
-        for t in tasks
+        for t in scientific_tasks
         if t["status"] in ("review", "approved")
         and t.get("review_decisions")
         and all(d == "pass" for d in t["review_decisions"])
     )
     delegated_accepted = sorted(
         t["id"]
-        for t in tasks
+        for t in scientific_tasks
         if t["status"] == "review"
         and settings_map.get(t["id"], {}).get("delegated_accepted")
         and settings_map.get(t["id"], {}).get("delegated_accepted_handoff_id") == t.get("handoff_id")
     )
-    human_approved = sorted(t["id"] for t in tasks if t["status"] == "approved")
+    human_approved = sorted(t["id"] for t in scientific_tasks if t["status"] == "approved")
     completed_verified = sorted(set(human_approved) | set(ai_reviewed))
     decisions_rows = list_decisions(store)
     if run_id:
@@ -169,7 +173,7 @@ def overnight_report(
     ]
     waiting_capable = sorted(
         t["id"]
-        for t in tasks
+        for t in scientific_tasks
         if t["status"] in ("ready", "waiting")
         and settings_map.get(t["id"], {}).get("fallback_policy") == "wait_for_capable"
     )

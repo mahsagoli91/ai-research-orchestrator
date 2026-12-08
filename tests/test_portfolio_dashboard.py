@@ -744,6 +744,70 @@ class PortfolioAndDashboardTests(unittest.TestCase):
         with self.assertRaises(ResearchError):
             plan_dashboard_sync(self.hub, cfg, client=client)
 
+    def test_10_portfolio_index_tasks_not_scheduled_and_hub_usage_merged(self):
+        """Management/portfolio_index tasks must never be scheduled or miscounted as AI workers, and hub usage merges cleanly."""
+        from research_orchestrator.scheduler import AutonomousScheduler
+
+        register_portfolio_project(self.hub, "alpha", self.ws1_root, display_name="Alpha")
+
+        # Add a portfolio_index task in ready status and a management task in review status
+        self.ws1.create("ALPHA-PORTFOLIO", "Portfolio index record", "human", "Track project-level status", "Management index")
+        self.ws1.prompt("ALPHA-PORTFOLIO", "Management index record only", "human")
+        configure_task(self.ws1, "ALPHA-PORTFOLIO", task_type="portfolio_index", priority=90, review_required=False)
+
+        self.ws1.create("ALPHA-MGMT", "Management review index", "human", "Track review status", "Management index")
+        self.ws1.prompt("ALPHA-MGMT", "Management record only", "human")
+        self.ws1.start("ALPHA-MGMT", "human")
+        self.ws1.handoff(
+            "ALPHA-MGMT",
+            {
+                "agent": "human",
+                "last_action": "Recorded management index",
+                "remaining_work": "None",
+                "expected_deliverables": "Index",
+                "next_action": "None",
+                "continuation_prompt": "Management record only",
+                "uncommitted_changes": "none",
+                "status": "review",
+                "prompt_revision": 1,
+            },
+        )
+        configure_task(self.ws1, "ALPHA-MGMT", task_type="management", priority=85)
+
+        sched = AutonomousScheduler(self.ws1)
+        dry = sched.dry_run()
+        planned_ids = {i["task"] for i in dry["planned_implementations"]} | {i["task"] for i in dry["planned_reviews"]}
+        blocked_ids = {i["task"] for i in dry["blocked_tasks"]}
+        self.assertNotIn("ALPHA-PORTFOLIO", planned_ids)
+        self.assertNotIn("ALPHA-MGMT", planned_ids)
+        self.assertNotIn("ALPHA-PORTFOLIO", blocked_ids)
+        self.assertNotIn("ALPHA-MGMT", blocked_ids)
+
+        # Record hub-level external usage attributed to project 'alpha'
+        record_usage_event(
+            self.hub,
+            dedupe_key="ext:test:alpha:1",
+            source_category="external",
+            source_name="claude_code",
+            provider="anthropic",
+            platform="cli",
+            project="alpha",
+            input_tokens=500,
+            cached_input_tokens=400,
+            output_tokens=50,
+            token_accuracy="provider_measured",
+            requests_count=1,
+        )
+        rep = portfolio_dashboard_report(self.hub)
+        alpha = next(p for p in rep["projects"] if p["project_id"] == "alpha")
+        self.assertEqual(alpha["task_counts"]["management_records"], 2)
+        self.assertNotIn("ALPHA-MGMT", [t["task_id"] for t in alpha["completed_ai_tasks"]])
+        self.assertEqual(alpha["usage_summary"]["requests_count"], 1)
+        self.assertEqual(alpha["usage_summary"]["measured_or_reported_total_tokens"], 550)
+        self.assertEqual(alpha["usage_summary"]["uncached_input_tokens"], 100)
+        self.assertEqual(alpha["usage_summary"]["cached_input_tokens"], 400)
+        self.assertEqual(alpha["usage_summary"]["output_tokens"], 50)
+
 
 if __name__ == "__main__":
     unittest.main()

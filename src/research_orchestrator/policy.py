@@ -14,6 +14,12 @@ VALID_INTEGRATION_POLICIES = ("branch-only", "fast-forward")
 VALID_FALLBACK_POLICIES = ("allow_any_capable", "wait_for_capable", "preferred_only", "fail_fast")
 VALID_DELEGATED_ACCEPTANCE_MODES = ("ai_reviewed_delegated", "human_approved_only", "unreviewed_allowed")
 VALID_DECISION_POLICIES = ("supervisor_routine", "human_only")
+NON_SCHEDULABLE_TASK_TYPES: frozenset[str] = frozenset({"portfolio_index", "management"})
+
+
+def is_non_schedulable_task_type(task_type: str | None) -> bool:
+    """Return True when a task_type represents a management/index record rather than schedulable scientific work."""
+    return str(task_type or "").strip().casefold() in NON_SCHEDULABLE_TASK_TYPES
 
 CAPABILITY_LITERATURE_REVIEW = "literature_review"
 CAPABILITY_MATHEMATICAL_ANALYSIS = "mathematical_analysis"

@@ -19,7 +19,7 @@ from .editorial_state import (
     get_lifecycle,
     list_editorial_passes,
 )
-from .policy import redact_sensitive
+from .policy import is_non_schedulable_task_type, redact_sensitive
 from .portfolio_state import (
     get_portfolio_project,
     list_portfolio_milestones,
@@ -115,10 +115,16 @@ def inspect_registered_project(
     reserved_agents = {identity(r["target_name"]) for r in reservations if r.get("target_kind") == "agent"}
     reserved_qgs = {str(r["target_name"]) for r in reservations if r.get("target_kind") == "quota_group"}
 
+    management_records = 0
+    scientific_total = 0
     for t in tasks:
         tid = t["id"]
         st = t["status"]
         cfg = settings_map.get(tid, {})
+        if is_non_schedulable_task_type(cfg.get("task_type")):
+            management_records += 1
+            continue
+        scientific_total += 1
         revs = t.get("review_decisions") or []
         is_ai_passed = bool(revs) and all(d == "pass" for d in revs)
         is_delegated = bool(
@@ -276,7 +282,8 @@ def inspect_registered_project(
         "last_sync_at": proj.get("last_sync_at"),
         "last_sync_status": proj.get("last_sync_status", "never"),
         "task_counts": {
-            "total": len(tasks),
+            "total": scientific_total,
+            "management_records": management_records,
             "active_ai": len(active_ai),
             "completed_or_in_review": len(completed_tasks),
             "ai_reviewed": len(ai_reviewed),
@@ -306,11 +313,74 @@ def inspect_registered_project(
         "usage_summary": {
             "requests_count": usage["totals"]["requests_count"],
             "measured_or_reported_total_tokens": usage["totals"]["measured_or_reported_total_tokens"],
+            "uncached_input_tokens": usage["totals"].get("uncached_input_tokens"),
+            "cached_input_tokens": usage["totals"].get("cached_input_tokens"),
+            "output_tokens": usage["totals"].get("output_tokens"),
             "locally_estimated_tokens": usage["totals"]["locally_estimated_tokens"],
             "accuracy_breakdown": usage["totals"]["accuracy_breakdown"],
             "spend_status": usage["totals"]["spend_status"],
             "verified_additional_spend_usd": usage["totals"]["verified_additional_spend_usd"],
         },
+    }
+
+
+def _merge_usage_summaries(ws_u: dict[str, Any], hub_bucket: Mapping[str, Any]) -> dict[str, Any]:
+    """Merge hub-attributed external usage for a project into its workspace usage summary."""
+    def _sum_opt(a: int | None, b: int | None) -> int | None:
+        if a is None and b is None:
+            return None
+        return int(a or 0) + int(b or 0)
+
+    ws_acc = ws_u.get("accuracy_breakdown") or {}
+    merged_methods = sorted(
+        set(ws_acc.get("estimation_methods") or []) | set(hub_bucket.get("estimation_methods") or [])
+    )
+    ws_spend = ws_u.get("verified_additional_spend_usd")
+    hub_spend = hub_bucket.get("verified_additional_spend_usd")
+    if ws_u.get("spend_status") == "verified" and hub_bucket.get("spend_status") == "verified":
+        spend_status = "verified"
+        verified_spend = round(float(ws_spend or 0.0) + float(hub_spend or 0.0), 4)
+    elif ws_u.get("requests_count", 0) == 0 and hub_bucket.get("spend_status") == "verified":
+        spend_status = "verified"
+        verified_spend = hub_spend
+    elif int(hub_bucket.get("requests_count") or 0) == 0 and ws_u.get("spend_status") == "verified":
+        spend_status = "verified"
+        verified_spend = ws_spend
+    else:
+        spend_status = "unknown"
+        verified_spend = None
+
+    return {
+        "requests_count": int(ws_u.get("requests_count") or 0) + int(hub_bucket.get("requests_count") or 0),
+        "measured_or_reported_total_tokens": _sum_opt(
+            ws_u.get("measured_or_reported_total_tokens"),
+            hub_bucket.get("measured_or_reported_total_tokens"),
+        ),
+        "uncached_input_tokens": _sum_opt(
+            ws_u.get("uncached_input_tokens"),
+            hub_bucket.get("uncached_input_tokens"),
+        ),
+        "cached_input_tokens": _sum_opt(
+            ws_u.get("cached_input_tokens"),
+            hub_bucket.get("cached_input_tokens"),
+        ),
+        "output_tokens": _sum_opt(
+            ws_u.get("output_tokens"),
+            hub_bucket.get("output_tokens"),
+        ),
+        "locally_estimated_tokens": _sum_opt(
+            ws_u.get("locally_estimated_tokens"),
+            hub_bucket.get("locally_estimated_tokens"),
+        ),
+        "accuracy_breakdown": {
+            "provider_measured": int(ws_acc.get("provider_measured") or 0) + int(hub_bucket.get("provider_measured_records") or 0),
+            "locally_estimated": int(ws_acc.get("locally_estimated") or 0) + int(hub_bucket.get("locally_estimated_records") or 0),
+            "manual_reported": int(ws_acc.get("manual_reported") or 0) + int(hub_bucket.get("manual_reported_records") or 0),
+            "unavailable": int(ws_acc.get("unavailable") or 0) + int(hub_bucket.get("unavailable_token_records") or 0),
+            "estimation_methods": merged_methods,
+        },
+        "spend_status": spend_status,
+        "verified_additional_spend_usd": verified_spend,
     }
 
 
@@ -326,6 +396,10 @@ def portfolio_dashboard_report(
     milestones = list_portfolio_milestones(store, project_id=project_id)
 
     inspected = [inspect_registered_project(p, now_dt=now_dt, usage_period=usage_period) for p in projects]
+    hub_usage = usage_summary_report(store, period=usage_period, now_dt=now_dt)
+    hub_by_project = hub_usage.get("by_project") or {}
+    hub_root_resolved = store.root.resolve()
+    ws_path_by_pid = {str(p["project_id"]): Path(str(p["workspace_path"])).resolve() for p in projects}
 
     by_phase: dict[str, list[dict[str, Any]]] = {}
     active_ai: list[dict[str, Any]] = []
@@ -382,7 +456,11 @@ def portfolio_dashboard_report(
         ed_awaiting_verify.extend(p["editorial"]["awaiting_verification"])
 
         u = p["usage_summary"]
-        usage_by_project[p["project_id"]] = u
+        pid = p["project_id"]
+        if ws_path_by_pid.get(pid) != hub_root_resolved and pid in hub_by_project:
+            u = _merge_usage_summaries(u, hub_by_project[pid])
+            p["usage_summary"] = u
+        usage_by_project[pid] = u
         total_reqs += int(u.get("requests_count") or 0)
         if u.get("measured_or_reported_total_tokens") is not None:
             total_measured += int(u["measured_or_reported_total_tokens"])
