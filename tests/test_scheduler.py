@@ -1272,10 +1272,106 @@ class SchedulerScenarioTests(unittest.TestCase):
         self.assertEqual((prep_c.working_dir / "deliverable_a.txt").read_text(encoding="utf-8"), "from A\n")
         self.assertEqual((prep_c.working_dir / "deliverable_b.txt").read_text(encoding="utf-8"), "from B\n")
 
+        # Multi-level dependency: D depends on C and inherits both A and B transitively.
+        (prep_c.working_dir / "deliverable_c.txt").write_text("from C\n", encoding="utf-8")
+        commit_worktree_for_review(prep_c.working_dir, "C", "claude")
+        prep_d = prepare_task_workspace(root, "D", isolation_mode="worktree", dependency_branches=["aro/C"])
+        self.assertEqual((prep_d.working_dir / "deliverable_a.txt").read_text(encoding="utf-8"), "from A\n")
+        self.assertEqual((prep_d.working_dir / "deliverable_c.txt").read_text(encoding="utf-8"), "from C\n")
+
+        # Resumed task D picks up an updated verified revision on predecessor aro/A cleanly.
+        (prep_a.working_dir / "deliverable_a_v2.txt").write_text("from A v2\n", encoding="utf-8")
+        commit_worktree_for_review(prep_a.working_dir, "A", "claude")
+        prep_d_resumed = prepare_task_workspace(root, "D", isolation_mode="worktree", dependency_branches=["aro/A", "aro/C"])
+        self.assertEqual((prep_d_resumed.working_dir / "deliverable_a_v2.txt").read_text(encoding="utf-8"), "from A v2\n")
+
         # Authoritative main branch must remain completely untouched.
         self.assertEqual(head_commit(root), main_before)
         self.assertFalse((root / "deliverable_a.txt").exists())
         self.assertFalse((root / "deliverable_b.txt").exists())
+
+    def test_35_deterministic_permission_blocker_escalates_without_blind_retries(self) -> None:
+        """Deterministic permission/sandbox blockers must escalate immediately without burning retries or rework cycles."""
+        _seed_task(self.store, "PERM-1", "Blocked by session permissions")
+        _seed_task(self.store, "PERM-2", "Blocked by CKPT_DIR write denial in review")
+        calls: dict[str, int] = {"PERM-1": 0, "PERM-2": 0, "PERM-2-rev": 0}
+
+        def claude_fn(req: AgentRunRequest) -> AgentRunResult:
+            if req.role == "implement" and req.task_id == "PERM-1":
+                calls["PERM-1"] += 1
+                return AgentRunResult(
+                    outcome=ExecutionOutcome.SUCCESS,
+                    exit_code=0,
+                    final_output='CHECKPOINT_JSON: {"completed_actions":["Wrote file"],"remaining_work":["Run check: blocked by session permissions"],"ready_for_review":false}',
+                )
+            if req.role == "review" and req.task_id == "PERM-2":
+                calls["PERM-2-rev"] += 1
+                return AgentRunResult(
+                    outcome=ExecutionOutcome.SUCCESS,
+                    exit_code=0,
+                    final_output='<<<ARO_REVIEW_JSON>>>{"decision":"fail","note":"Production solve was blocked by a denied write to CKPT_DIR."}<<<END_ARO_REVIEW_JSON>>>',
+                )
+            return AgentRunResult(outcome=ExecutionOutcome.SUCCESS, exit_code=0, final_output='<<<ARO_REVIEW_JSON>>>{"decision":"pass","note":"ok"}<<<END_ARO_REVIEW_JSON>>>')
+
+        def codex_fn(req: AgentRunRequest) -> AgentRunResult:
+            if req.task_id == "PERM-2":
+                calls["PERM-2"] += 1
+                (req.cwd / "runner.py").write_text("print('runner')\n", encoding="utf-8")
+                return AgentRunResult(
+                    outcome=ExecutionOutcome.SUCCESS,
+                    exit_code=0,
+                    final_output='{"completed_actions":["Wrote runner"],"remaining_work":[],"ready_for_review":true}',
+                )
+            return AgentRunResult(outcome=ExecutionOutcome.SUCCESS, exit_code=0, final_output="VERDICT: pass\nSUMMARY: ok")
+
+        configure_task(self.store, "PERM-1", preferred_agents=["claude"], max_attempts=3)
+        configure_task(self.store, "PERM-2", preferred_agents=["codex"], max_attempts=3, max_review_cycles=2)
+
+        sched = self._make_scheduler(
+            ExecutionPolicy(max_attempts_per_task=3, max_review_cycles=2),
+            adapters={
+                "claude": SimulatedAdapter("claude", quota_group="qg-claude", handler=claude_fn),
+                "codex": SimulatedAdapter("codex", quota_group="qg-codex", handler=codex_fn),
+            },
+        )
+        sched.run(max_cycles=10)
+        # Neither task should waste a second attempt or rework cycle on the unchanged deterministic blocker.
+        self.assertEqual(calls["PERM-1"], 1)
+        self.assertEqual(calls["PERM-2"], 1)
+        self.assertEqual(calls["PERM-2-rev"], 1)
+        smap = get_task_settings_map(self.store)
+        self.assertTrue(smap["PERM-1"]["needs_human_decision"])
+        self.assertTrue(smap["PERM-2"]["needs_human_decision"])
+
+    def test_36_complex_timeout_persistent_checkpoint_and_scoped_adapter_flags(self) -> None:
+        """Verify complex task timeouts, persistent checkpoint dir, and narrowly scoped Claude/Codex CLI flags."""
+        from research_orchestrator.adapters import ClaudeCodeAdapter, CodexAdapter
+        from research_orchestrator.isolation import ensure_checkpoint_dir
+
+        pol = ExecutionPolicy(attempt_timeout_seconds=1800, complex_attempt_timeout_seconds=3600)
+        self.assertEqual(pol.timeout_for_task_type("general"), 1800)
+        self.assertEqual(pol.timeout_for_task_type("mathematical_analysis"), 3600)
+        self.assertEqual(pol.timeout_for_task_type("numerical_experiments"), 3600)
+
+        ckpt = ensure_checkpoint_dir(self.root)
+        self.assertTrue(ckpt.is_dir())
+        self.assertEqual(ckpt, (self.root / ".research" / "checkpoints").resolve())
+
+        req_impl = AgentRunRequest(
+            attempt_id="a1", task_id="T1", prompt="p", cwd=self.root, role="implement",
+            extra_writable_dirs=(ckpt,),
+        )
+        claude_cmd = ClaudeCodeAdapter("claude").build_command("/usr/bin/claude", req_impl)
+        self.assertIn("--allowedTools", claude_cmd)
+        self.assertIn("--add-dir", claude_cmd)
+        self.assertIn(str(ckpt), claude_cmd)
+        self.assertNotIn("--dangerously-skip-permissions", claude_cmd)
+
+        codex_cmd = CodexAdapter("codex").build_command("/usr/bin/codex", req_impl)
+        self.assertIn("--add-dir", codex_cmd)
+        self.assertIn(str(ckpt), codex_cmd)
+        self.assertIn("workspace-write", codex_cmd)
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", codex_cmd)
 
 
 if __name__ == "__main__":

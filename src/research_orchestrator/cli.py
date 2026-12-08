@@ -932,14 +932,55 @@ def main(argv=None):
                 if not runtime_tables_present(db):
                     ensure_runtime_schema(db)
                 runs = [dict(r) for r in db.execute("SELECT id, status, started_at, ended_at, deadline_at, pid FROM execution_runs ORDER BY rowid DESC LIMIT 5")]
-                leases = [dict(r) for r in db.execute("SELECT task, attempt_id, pid, heartbeat_at, expires_at, branch FROM task_leases")]
+                leases = [
+                    dict(r)
+                    for r in db.execute(
+                        """SELECT l.task, l.attempt_id, l.pid, l.heartbeat_at, l.expires_at, l.branch,
+                                  a.role, a.agent, a.started_at, ts.task_type
+                           FROM task_leases l
+                           LEFT JOIN execution_attempts a ON a.id = l.attempt_id
+                           LEFT JOIN task_settings ts ON ts.task = l.task"""
+                    )
+                ]
+                recent_failures = [
+                    dict(r)
+                    for r in db.execute(
+                        """SELECT id, task, role, agent, outcome, error_summary, ended_at
+                           FROM execution_attempts
+                           WHERE status IN ('failed', 'partial') OR outcome IN ('review_fail', 'conflict_detected')
+                           ORDER BY rowid DESC LIMIT 5"""
+                    )
+                ]
             cap = get_provider_capacity(s)
             ctrl = get_run_control(s)
             active_res = list_active_reservations(s)
+            phase_counts = {
+                "active_reasoning": 0,
+                "numerical_computation": 0,
+                "independent_verification": 0,
+                "ai_supervision": 0,
+                "quota_waiting": sum(1 for info in cap.values() if info.get("status") != "available"),
+                "recent_failures": len(recent_failures),
+            }
+            for lease in leases:
+                role = str(lease.get("role") or "implement")
+                tt = str(lease.get("task_type") or "general").casefold()
+                if role == "review":
+                    phase = "independent_verification"
+                elif role == "supervise":
+                    phase = "ai_supervision"
+                elif tt == "numerical_experiments":
+                    phase = "numerical_computation"
+                else:
+                    phase = "active_reasoning"
+                lease["activity_phase"] = phase
+                phase_counts[phase] += 1
             data = {
                 "control": ctrl,
+                "live_summary": phase_counts,
                 "recent_runs": runs,
                 "active_leases": leases,
+                "recent_failures": recent_failures,
                 "provider_capacity": cap,
                 "active_reservations": active_res,
             }

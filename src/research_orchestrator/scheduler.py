@@ -20,6 +20,7 @@ from .adapters import (
     AgentRunResult,
     ExecutionOutcome,
     build_adapter_from_config,
+    detect_deterministic_blocker,
 )
 from .checkpoint import (
     build_continuation_prompt,
@@ -31,10 +32,12 @@ from .checkpoint import (
 from .isolation import (
     commit_worktree_for_review,
     detect_branch_conflicts,
+    ensure_checkpoint_dir,
     hash_workspace_files,
     head_commit,
     inspect_workspace,
     integrate_task_branch,
+    is_ancestor,
     is_git_repo,
     prepare_task_workspace,
     preserve_uncommitted_snapshot,
@@ -303,8 +306,8 @@ class AutonomousScheduler:
             and head_commit(self.store.root) is not None
         )
 
-    def _effective_timeout_seconds(self, deadline_dt: datetime | None) -> int:
-        base = int(self.policy.attempt_timeout_seconds)
+    def _effective_timeout_seconds(self, deadline_dt: datetime | None, task_type: str | None = None) -> int:
+        base = int(self.policy.timeout_for_task_type(task_type))
         if deadline_dt is None:
             return base
         remaining = int((deadline_dt - self.clock()).total_seconds())
@@ -908,6 +911,7 @@ class AutonomousScheduler:
         hb_thread.start()
 
         attempt_started_iso = iso_utc(self.clock())
+        ckpt_dir = ensure_checkpoint_dir(self.store.root)
         req = AgentRunRequest(
             attempt_id=attempt_id,
             task_id=tid,
@@ -916,9 +920,16 @@ class AutonomousScheduler:
             role="implement",
             session_id=prev_session,
             model=agent_cfg.get("model"),
-            timeout_seconds=self._effective_timeout_seconds(deadline_dt),
+            timeout_seconds=self._effective_timeout_seconds(deadline_dt, task_cfg.get("task_type")),
             log_path=log_abs,
             policy=self.policy,
+            extra_writable_dirs=(ckpt_dir,),
+            extra_env={
+                "CKPT_DIR": str(ckpt_dir),
+                "CKPT_EVERY": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "MPLBACKEND": "Agg",
+            },
             agent_billing_mode=str(agent_cfg.get("billing_mode", "subscription_only")),
             agent_spend_cap=float(agent_cfg.get("max_additional_spend", 0.0)),
         )
@@ -1059,7 +1070,18 @@ class AutonomousScheduler:
                         output_chars=len(result.final_output),
                         **_result_usage_kwargs(result),
                     )
-                    if str(task_cfg.get("fallback_policy", "allow_any_capable")) == "fail_fast":
+                    if result.outcome == ExecutionOutcome.PERMISSION_REQUIRED:
+                        configure_task(
+                            self.store, tid, needs_human_decision=True,
+                            human_decision_reason=f"Deterministic permission/sandbox failure halted retries: {redact_sensitive(result.error_message)[:240]}",
+                        )
+                        record_decision(
+                            self.store, tid=tid, run_id=run_id, prompt_revision=task["revision"],
+                            decision_type="failure_escalation", actor="scheduler-policy", actor_kind="scheduler_policy",
+                            outcome="escalate_human", rationale=f"Deterministic permission/sandbox failure ({result.outcome.value}); halted blind retries.",
+                            escalated_to_human=True, resolved=False, now_dt=self.clock(),
+                        )
+                    elif str(task_cfg.get("fallback_policy", "allow_any_capable")) == "fail_fast":
                         configure_task(
                             self.store, tid, needs_human_decision=True,
                             human_decision_reason=f"fail_fast policy halted task after {result.outcome.value}: {redact_sensitive(result.error_message)[:200]}",
@@ -1133,6 +1155,25 @@ class AutonomousScheduler:
                         output_chars=len(result.final_output),
                         **_result_usage_kwargs(result),
                     )
+                    blocker_text = "\n".join(
+                        [
+                            result.final_output,
+                            json.dumps(ai_report, ensure_ascii=False),
+                        ]
+                    )
+                    det_blocker = detect_deterministic_blocker(blocker_text)
+                    if det_blocker:
+                        configure_task(
+                            self.store, tid, needs_human_decision=True,
+                            human_decision_reason=f"Deterministic permission/environment blocker detected ('{det_blocker}'); halted blind retries.",
+                        )
+                        record_decision(
+                            self.store, tid=tid, run_id=run_id, prompt_revision=task["revision"],
+                            decision_type="failure_escalation", actor="scheduler-policy", actor_kind="scheduler_policy",
+                            outcome="escalate_human",
+                            rationale=f"Deterministic permission/environment blocker detected ('{det_blocker}') in partial checkpoint; halted retries.",
+                            escalated_to_human=True, resolved=False, now_dt=self.clock(),
+                        )
                     return {"task": tid, "outcome": "partial_or_invalid", "agent": agent_name}
 
                 # Clean deliverables on isolated branch and check for conflicts.
@@ -1142,10 +1183,13 @@ class AutonomousScheduler:
                     other_files: dict[str, list[str]] = {}
                     for other_t in self.store.status():
                         if other_t["id"] != tid and other_t["status"] in ("running", "waiting", "review") and prep.base_branch:
-                            from .isolation import branch_changed_files
-                            bf = branch_changed_files(self.store.root, f"aro/{other_t['id']}", prep.base_branch)
-                            if bf:
-                                other_files[other_t["id"]] = bf
+                            other_branch = f"aro/{other_t['id']}"
+                            if prep.branch and is_ancestor(self.store.root, other_branch, prep.branch):
+                                continue
+                            from .isolation import pair_overlapping_files
+                            ov = pair_overlapping_files(self.store.root, prep.branch or "", other_branch)
+                            if ov:
+                                other_files[other_t["id"]] = ov
                     conflict_info = detect_branch_conflicts(
                         self.store.root, prep.branch or "", prep.base_branch or "", other_active_files=other_files,
                     )
@@ -1456,6 +1500,20 @@ class AutonomousScheduler:
 
                 if decision == "fail":
                     clear_delegated_acceptance(self.store, tid)
+                    det_review_blocker = detect_deterministic_blocker(note)
+                    if det_review_blocker:
+                        configure_task(
+                            self.store, tid, needs_human_decision=True,
+                            human_decision_reason=f"Review failed due to deterministic permission/environment blocker ('{det_review_blocker}'): {note[:240]}",
+                        )
+                        record_decision(
+                            self.store, tid=tid, run_id=run_id, prompt_revision=task["revision"],
+                            decision_type="review_rework", actor="scheduler-policy",
+                            actor_kind="scheduler_policy", outcome="escalate_human",
+                            rationale=f"Deterministic environment/permission blocker ('{det_review_blocker}') reported by verifier; halted blind rework: {note}",
+                            escalated_to_human=True, resolved=False, now_dt=self.clock(),
+                        )
+                        return {"task": tid, "outcome": "human_decision_needed", "agent": verifier_name}
                     cycle = increment_review_cycle(self.store, tid)
                     max_cycles = min(int(task_cfg.get("max_review_cycles", 2)), self.policy.max_review_cycles)
                     if cycle <= max_cycles:
