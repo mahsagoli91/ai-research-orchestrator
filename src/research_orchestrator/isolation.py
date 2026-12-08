@@ -69,6 +69,60 @@ def branch_exists(root: Path, branch: str) -> bool:
     return res.returncode == 0
 
 
+def is_ancestor(root: Path, ancestor_ref: str, descendant_ref: str) -> bool:
+    """Return True if ancestor_ref is an ancestor of (or equal to) descendant_ref."""
+    if not ancestor_ref or not descendant_ref:
+        return False
+    res = _run_git(root, ["merge-base", "--is-ancestor", ancestor_ref, descendant_ref], check=False)
+    return res.returncode == 0
+
+
+def ensure_checkpoint_dir(root: Path) -> Path:
+    """Create and return the workspace-local persistent checkpoint directory under .research/."""
+    ckpt_dir = Path(root).resolve() / ".research" / "checkpoints"
+    ckpt_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return ckpt_dir
+
+
+def _merge_dependency_branches(
+    root: Path,
+    wt_path: Path,
+    tid: str,
+    task_branch: str,
+    dependency_branches: list[str] | tuple[str, ...] | None,
+) -> None:
+    """Merge any non-ancestor predecessor branches into wt_path without touching main."""
+    if not dependency_branches:
+        return
+    # Skip auto-merging into a dirty resumed worktree so partial uncommitted work is never disturbed.
+    if inspect_workspace(wt_path)["has_uncommitted"]:
+        return
+    for dep_branch in dependency_branches:
+        if not dep_branch or dep_branch == task_branch or not branch_exists(root, dep_branch):
+            continue
+        if is_ancestor(wt_path, dep_branch, "HEAD"):
+            continue
+        res = _run_git(
+            wt_path,
+            [
+                "-c",
+                "user.name=ResearchOrchestrator",
+                "-c",
+                f"user.email={'orchestrator' + '@' + 'local.invalid'}",
+                "merge",
+                "--no-edit",
+                dep_branch,
+            ],
+            check=False,
+        )
+        if res.returncode != 0:
+            _run_git(wt_path, ["merge", "--abort"], check=False)
+            raise ResearchError(
+                f"Dependency branch merge conflict while preparing {tid} from {dep_branch}: "
+                f"{(res.stderr or res.stdout).strip()[:200]}"
+            )
+
+
 @contextmanager
 def workspace_lock(directory: Path):
     """Exclusive OS lock for serialized shared-directory runs when Git isolation is unavailable."""
@@ -111,6 +165,7 @@ def prepare_task_workspace(
     tid: str,
     *,
     isolation_mode: str = "worktree",
+    dependency_branches: list[str] | tuple[str, ...] | None = None,
 ) -> PreparedWorkspace:
     """Create or reuse an isolated Git worktree/branch for a task, or fall back cleanly."""
     tid = task_id(tid)
@@ -139,6 +194,7 @@ def prepare_task_workspace(
     # Check if worktree path already exists cleanly on the task branch (failover/resume case).
     if wt_path.exists():
         if is_git_repo(wt_path) and current_branch(wt_path) == task_branch:
+            _merge_dependency_branches(root, wt_path, tid, task_branch, dependency_branches)
             return PreparedWorkspace(
                 task_id=tid,
                 root=root,
@@ -158,6 +214,7 @@ def prepare_task_workspace(
         _run_git(root, ["worktree", "add", str(wt_path), task_branch])
     else:
         _run_git(root, ["worktree", "add", "-b", task_branch, str(wt_path), base_commit])
+    _merge_dependency_branches(root, wt_path, tid, task_branch, dependency_branches)
 
     return PreparedWorkspace(
         task_id=tid,
@@ -332,6 +389,21 @@ def branch_changed_files(root: Path, branch: str, base_branch: str | None) -> li
         for ln in res.stdout.splitlines()
         if ln.strip() and not ln.strip().startswith(".research/")
     )
+
+
+def pair_overlapping_files(root: Path, branch_a: str, branch_b: str) -> list[str]:
+    """Return files modified independently by BOTH branch_a and branch_b since their common ancestor."""
+    if not is_git_repo(root) or not branch_a or not branch_b:
+        return []
+    if not branch_exists(root, branch_a) or not branch_exists(root, branch_b):
+        return []
+    mb_res = _run_git(root, ["merge-base", branch_a, branch_b], check=False)
+    if mb_res.returncode != 0 or not mb_res.stdout.strip():
+        return []
+    mb = mb_res.stdout.strip()
+    a_files = set(branch_changed_files(root, branch_a, mb))
+    b_files = set(branch_changed_files(root, branch_b, mb))
+    return sorted(a_files & b_files)
 
 
 def detect_branch_conflicts(

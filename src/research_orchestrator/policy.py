@@ -15,6 +15,11 @@ VALID_FALLBACK_POLICIES = ("allow_any_capable", "wait_for_capable", "preferred_o
 VALID_DELEGATED_ACCEPTANCE_MODES = ("ai_reviewed_delegated", "human_approved_only", "unreviewed_allowed")
 VALID_DECISION_POLICIES = ("supervisor_routine", "human_only")
 NON_SCHEDULABLE_TASK_TYPES: frozenset[str] = frozenset({"portfolio_index", "management"})
+COMPLEX_TIMEOUT_TASK_TYPES: frozenset[str] = frozenset({
+    "mathematical_analysis",
+    "advanced_mathematical_reasoning",
+    "numerical_experiments",
+})
 
 
 def is_non_schedulable_task_type(task_type: str | None) -> bool:
@@ -140,6 +145,7 @@ class ExecutionPolicy:
     max_review_cycles: int = 2
     max_supervision_decisions_per_task: int = 2
     attempt_timeout_seconds: int = 1800
+    complex_attempt_timeout_seconds: int = 3600
     lease_ttl_seconds: int = 120
     heartbeat_interval_seconds: int = 15
     workspace_isolation: str = "worktree"
@@ -172,8 +178,17 @@ class ExecutionPolicy:
             raise ResearchError("max_supervision_decisions_per_task must be non-negative")
         if self.attempt_timeout_seconds < 1:
             raise ResearchError("attempt_timeout_seconds must be positive")
+        if self.complex_attempt_timeout_seconds < 1:
+            raise ResearchError("complex_attempt_timeout_seconds must be positive")
         if self.lease_ttl_seconds < 10:
             raise ResearchError("lease_ttl_seconds must be at least 10")
+
+    def timeout_for_task_type(self, task_type: str | None) -> int:
+        """Return appropriate execution timeout for routine vs. complex mathematical/numerical tasks."""
+        tt = str(task_type or "").strip().casefold()
+        if tt in COMPLEX_TIMEOUT_TASK_TYPES:
+            return max(self.attempt_timeout_seconds, self.complex_attempt_timeout_seconds)
+        return self.attempt_timeout_seconds
         if self.heartbeat_interval_seconds < 1 or self.heartbeat_interval_seconds >= self.lease_ttl_seconds:
             raise ResearchError("heartbeat_interval_seconds must be >= 1 and < lease_ttl_seconds")
         if self.workspace_isolation not in VALID_ISOLATION_MODES:

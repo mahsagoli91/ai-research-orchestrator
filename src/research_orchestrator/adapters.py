@@ -75,6 +75,8 @@ class AgentRunRequest:
     policy: ExecutionPolicy = field(default_factory=ExecutionPolicy)
     agent_billing_mode: str = "subscription_only"
     agent_spend_cap: float = 0.0
+    extra_writable_dirs: tuple[Path, ...] = ()
+    extra_env: dict[str, str] | None = None
 
 
 @dataclass
@@ -585,6 +587,32 @@ def _extract_text_from_event(ev: dict[str, Any]) -> str | None:
     return None
 
 
+DETERMINISTIC_BLOCKER_PATTERNS: tuple[str, ...] = (
+    "blocked by session permissions",
+    "denied write to ckpt_dir",
+    "denied ckpt_dir write",
+    "cannot write to ckpt_dir",
+    "permission denied",
+    "operation not permitted",
+    "read-only file system",
+    "blocked by sandbox",
+    "sandbox denied",
+    "would require approval",
+    "permission required",
+)
+
+
+def detect_deterministic_blocker(text: str | None) -> str | None:
+    """Detect deterministic permission/sandbox environment failures that will not resolve on blind retry."""
+    if not text:
+        return None
+    low = str(text).casefold()
+    for pat in DETERMINISTIC_BLOCKER_PATTERNS:
+        if pat in low:
+            return pat
+    return None
+
+
 def run_streaming_subprocess(
     cmd: list[str],
     *,
@@ -594,9 +622,14 @@ def run_streaming_subprocess(
     log_path: Path | None,
     cancel_event: threading.Event | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Execute subprocess in an isolated process group, streaming lines safely."""
     start = time.monotonic()
+    sub_env = None
+    if extra_env:
+        sub_env = dict(os.environ)
+        sub_env.update({str(k): str(v) for k, v in extra_env.items()})
     kwargs: dict[str, Any] = {
         "cwd": str(cwd),
         "stdin": subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
@@ -607,6 +640,8 @@ def run_streaming_subprocess(
         "errors": "replace",
         "bufsize": 1,
     }
+    if sub_env is not None:
+        kwargs["env"] = sub_env
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
@@ -902,6 +937,18 @@ class ClaudeCodeAdapter(AgentAdapter):
             conflicting_env_vars=conflicts,
         )
 
+    _SCOPED_VERIFY_BASH_TOOLS: tuple[str, ...] = (
+        "Bash(python3 *)",
+        "Bash(python *)",
+        "Bash(/opt/anaconda3/bin/python3 *)",
+        "Bash(pytest *)",
+        "Bash(git status*)",
+        "Bash(git diff*)",
+        "Bash(git log*)",
+        "Bash(ls *)",
+        "Bash(shasum *)",
+    )
+
     def build_command(self, binary: str, request: AgentRunRequest) -> list[str]:
         perm_mode = "plan" if request.role in ("review", "supervise") else "acceptEdits"
         cmd = [
@@ -916,7 +963,14 @@ class ClaudeCodeAdapter(AgentAdapter):
             "none",
         ]
         if request.role in ("review", "supervise"):
+            allowed = ("Read", "Glob", "Grep", *self._SCOPED_VERIFY_BASH_TOOLS)
+            cmd.extend(["--allowedTools", ",".join(allowed)])
             cmd.extend(["--disallowedTools", "Edit,Write,NotebookEdit"])
+        else:
+            allowed = ("Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", *self._SCOPED_VERIFY_BASH_TOOLS)
+            cmd.extend(["--allowedTools", ",".join(allowed)])
+        for extra_dir in request.extra_writable_dirs:
+            cmd.extend(["--add-dir", str(extra_dir)])
         if request.session_id:
             cmd.extend(["--resume", request.session_id])
         if request.model or self.model:
@@ -948,6 +1002,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         raw = run_streaming_subprocess(
             cmd, cwd=request.cwd, stdin_text=request.prompt, timeout_seconds=request.timeout_seconds,
             log_path=request.log_path, cancel_event=cancel_event, on_event=on_event,
+            extra_env=request.extra_env,
         )
         outcome = classify_output(
             provider="claude",
@@ -1094,6 +1149,9 @@ class CodexAdapter(AgentAdapter):
                 sandbox,
                 "--skip-git-repo-check",
             ]
+            if request.role == "implement":
+                for extra_dir in request.extra_writable_dirs:
+                    cmd.extend(["--add-dir", str(extra_dir)])
         if request.model or self.model:
             cmd.extend(["-m", str(request.model or self.model)])
         cmd.append("-")
@@ -1124,6 +1182,7 @@ class CodexAdapter(AgentAdapter):
         raw = run_streaming_subprocess(
             cmd, cwd=request.cwd, stdin_text=request.prompt, timeout_seconds=request.timeout_seconds,
             log_path=request.log_path, cancel_event=cancel_event, on_event=on_event,
+            extra_env=request.extra_env,
         )
         outcome = classify_output(
             provider="codex",
@@ -1285,6 +1344,7 @@ class AntigravityAdapter(AgentAdapter):
         raw = run_streaming_subprocess(
             cmd, cwd=request.cwd, stdin_text=request.prompt, timeout_seconds=request.timeout_seconds,
             log_path=request.log_path, cancel_event=cancel_event, on_event=on_event,
+            extra_env=request.extra_env,
         )
         outcome = classify_output(
             provider="antigravity", exit_code=raw["exit_code"], stdout=raw["stdout"],
@@ -1412,6 +1472,7 @@ class GeminiCLIAdapter(AgentAdapter):
         raw = run_streaming_subprocess(
             cmd, cwd=request.cwd, stdin_text=request.prompt, timeout_seconds=request.timeout_seconds,
             log_path=request.log_path, cancel_event=cancel_event, on_event=on_event,
+            extra_env=request.extra_env,
         )
         outcome = classify_output(
             provider="gemini", exit_code=raw["exit_code"], stdout=raw["stdout"],
