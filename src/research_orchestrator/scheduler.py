@@ -833,10 +833,13 @@ class AutonomousScheduler:
             if not leased:
                 return {"task": tid, "outcome": "lease_busy", "agent": agent_name}
             try:
+                deps_map = get_task_dependencies(self.store)
+                dep_branches = [f"aro/{d}" for d in deps_map.get(tid, [])]
                 prep = prepare_task_workspace(
                     self.store.root,
                     tid,
                     isolation_mode=self.policy.workspace_isolation,
+                    dependency_branches=dep_branches,
                 )
                 baseline_hashes = None if prep.is_git else hash_workspace_files(prep.working_dir)
                 # Transition store task status -> running cleanly if not already running by same agent.

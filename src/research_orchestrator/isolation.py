@@ -111,6 +111,7 @@ def prepare_task_workspace(
     tid: str,
     *,
     isolation_mode: str = "worktree",
+    dependency_branches: list[str] | tuple[str, ...] | None = None,
 ) -> PreparedWorkspace:
     """Create or reuse an isolated Git worktree/branch for a task, or fall back cleanly."""
     tid = task_id(tid)
@@ -158,6 +159,27 @@ def prepare_task_workspace(
         _run_git(root, ["worktree", "add", str(wt_path), task_branch])
     else:
         _run_git(root, ["worktree", "add", "-b", task_branch, str(wt_path), base_commit])
+        for dep_branch in dependency_branches or ():
+            if dep_branch and dep_branch != task_branch and branch_exists(root, dep_branch):
+                res = _run_git(
+                    wt_path,
+                    [
+                        "-c",
+                        "user.name=ResearchOrchestrator",
+                        "-c",
+                        f"user.email={'orchestrator' + '@' + 'local.invalid'}",
+                        "merge",
+                        "--no-edit",
+                        dep_branch,
+                    ],
+                    check=False,
+                )
+                if res.returncode != 0:
+                    _run_git(wt_path, ["merge", "--abort"], check=False)
+                    raise ResearchError(
+                        f"Dependency branch merge conflict while preparing {tid} from {dep_branch}: "
+                        f"{(res.stderr or res.stdout).strip()[:200]}"
+                    )
 
     return PreparedWorkspace(
         task_id=tid,

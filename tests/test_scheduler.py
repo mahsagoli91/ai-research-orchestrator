@@ -1251,6 +1251,32 @@ class SchedulerScenarioTests(unittest.TestCase):
         self.assertEqual(len(clock.sleep_calls), 1)
         self.assertLessEqual(sum(clock.sleep_calls), 1.0)
 
+    def test_34_dependent_task_worktree_inherits_predecessor_branch_without_touching_main(self) -> None:
+        """In branch-only worktree mode, dependent tasks inherit predecessor aro/<dep> commits while main stays untouched."""
+        from research_orchestrator.isolation import commit_worktree_for_review, head_commit, prepare_task_workspace
+
+        root = self.root
+        main_before = head_commit(root)
+
+        # Predecessor tasks A and B commit deliverables on their isolated branches without touching main.
+        prep_a = prepare_task_workspace(root, "A", isolation_mode="worktree")
+        (prep_a.working_dir / "deliverable_a.txt").write_text("from A\n", encoding="utf-8")
+        commit_worktree_for_review(prep_a.working_dir, "A", "claude")
+
+        prep_b = prepare_task_workspace(root, "B", isolation_mode="worktree")
+        (prep_b.working_dir / "deliverable_b.txt").write_text("from B\n", encoding="utf-8")
+        commit_worktree_for_review(prep_b.working_dir, "B", "codex")
+
+        # Dependent task C inherits both aro/A and aro/B inside its own isolated worktree.
+        prep_c = prepare_task_workspace(root, "C", isolation_mode="worktree", dependency_branches=["aro/A", "aro/B"])
+        self.assertEqual((prep_c.working_dir / "deliverable_a.txt").read_text(encoding="utf-8"), "from A\n")
+        self.assertEqual((prep_c.working_dir / "deliverable_b.txt").read_text(encoding="utf-8"), "from B\n")
+
+        # Authoritative main branch must remain completely untouched.
+        self.assertEqual(head_commit(root), main_before)
+        self.assertFalse((root / "deliverable_a.txt").exists())
+        self.assertFalse((root / "deliverable_b.txt").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
