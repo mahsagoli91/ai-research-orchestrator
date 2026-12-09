@@ -1,0 +1,13 @@
+{
+  "algorithm": "quarter-disc Monte Carlo: draw x,y in [0,1); inside if x*x+y*y <= 1",
+  "command": "python examples/synthetic_experiment/run_experiment.py --draws 4000 --seed 7",
+  "draws": 4000,
+  "experiment": "synthetic-monte-carlo-pi",
+  "outputs": [
+    "evidence/draws.csv",
+    "evidence/summary.json"
+  ],
+  "requires": "Python >= 3.10, standard library only",
+  "seed": 7,
+  "synthetic": true
+}

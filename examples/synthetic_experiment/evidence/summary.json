@@ -1,0 +1,9 @@
+{
+  "absolute_error_to_pi_over_4": 0.001602,
+  "draws": 4000,
+  "estimate_pi": 3.148,
+  "estimate_pi_over_4": 0.787,
+  "inside_quarter_disc": 3148,
+  "seed": 7,
+  "standard_error": 0.006491
+}

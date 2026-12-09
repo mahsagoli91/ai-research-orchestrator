@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "claims": [
+    {
+      "id": "C1",
+      "statement": "Over the 4000 seeded draws in evidence/draws.csv, 3148 fall inside the quarter disc, so the estimate of pi/4 is 0.787: 0.0016 above the true 0.785398, inside one standard error of 0.006491.",
+      "evidence": [
+        "evidence/draws.csv",
+        "evidence/summary.json"
+      ],
+      "reviews": [
+        {
+          "reviewer": "handoff-reviewer",
+          "kind": "ai",
+          "decision": "pass",
+          "note": "Independent re-derivation from evidence/draws.csv: 3148/4000, pi/4 = 0.787, error 0.001602 <= standard error 0.006491.",
+          "recorded_at": "2026-12-07T01:34:46.583744+00:00",
+          "claim_hash": "d5546c3a4f9887d44ef65ea55077bdcd855dc16693891b2ae6c27be8f031618e",
+          "evidence_hashes": {
+            "evidence/draws.csv": "1a0296aef01b8ccfb539ba97edfbadb683e18d7ead289c5a0384cbfd9aa6b5e7",
+            "evidence/summary.json": "e06ec5962226e3a7988b4ed56a459ca7664862d23cd6e09cfab829b8d423b18f"
+          }
+        },
+        {
+          "reviewer": "example-approver",
+          "kind": "human",
+          "decision": "pass",
+          "note": "SIMULATED approval for the example ledger - not a real reviewer. Replace with your own approved reviewer before relying on --require-human.",
+          "recorded_at": "2026-12-07T01:34:46.678823+00:00",
+          "claim_hash": "d5546c3a4f9887d44ef65ea55077bdcd855dc16693891b2ae6c27be8f031618e",
+          "evidence_hashes": {
+            "evidence/draws.csv": "1a0296aef01b8ccfb539ba97edfbadb683e18d7ead289c5a0384cbfd9aa6b5e7",
+            "evidence/summary.json": "e06ec5962226e3a7988b4ed56a459ca7664862d23cd6e09cfab829b8d423b18f"
+          }
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "statement": "evidence/draws.csv and evidence/summary.json agree: exactly 3148 of the 4000 rows carry inside_quarter_disc = 1, and the summary reports inside_quarter_disc = 3148 for draws = 4000.",
+      "evidence": [
+        "evidence/draws.csv",
+        "evidence/summary.json"
+      ],
+      "reviews": [
+        {
+          "reviewer": "handoff-reviewer",
+          "kind": "ai",
+          "decision": "pass",
+          "note": "Counted inside_quarter_disc == 1 in the CSV (3148) and recomputed x*x+y*y for every row: 0 disagreements with the flag.",
+          "recorded_at": "2026-12-07T01:34:46.631234+00:00",
+          "claim_hash": "d66ae57a77c334ec44743f4ff2965a0ddeac6d8143f5ecb27198ad520e9813e7",
+          "evidence_hashes": {
+            "evidence/draws.csv": "1a0296aef01b8ccfb539ba97edfbadb683e18d7ead289c5a0384cbfd9aa6b5e7",
+            "evidence/summary.json": "e06ec5962226e3a7988b4ed56a459ca7664862d23cd6e09cfab829b8d423b18f"
+          }
+        },
+        {
+          "reviewer": "example-approver",
+          "kind": "human",
+          "decision": "pass",
+          "note": "SIMULATED approval for the example ledger - not a real reviewer. Replace with your own approved reviewer before relying on --require-human.",
+          "recorded_at": "2026-12-07T01:34:46.726575+00:00",
+          "claim_hash": "d66ae57a77c334ec44743f4ff2965a0ddeac6d8143f5ecb27198ad520e9813e7",
+          "evidence_hashes": {
+            "evidence/draws.csv": "1a0296aef01b8ccfb539ba97edfbadb683e18d7ead289c5a0384cbfd9aa6b5e7",
+            "evidence/summary.json": "e06ec5962226e3a7988b4ed56a459ca7664862d23cd6e09cfab829b8d423b18f"
+          }
+        }
+      ]
+    }
+  ]
+}
